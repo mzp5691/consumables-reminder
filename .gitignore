@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/
+logs/
+*.db
+*.db-shm
+*.db-wal
+.pytest_cache/
+.idea/
+qa/*.log
+qa/*.txt
+qa/qa_round1_report.md

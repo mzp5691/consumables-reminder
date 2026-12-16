@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex justify-between items-center mb-4">
+  <div>
+    <h1 class="text-xl font-bold">更换历史</h1>
+    <p class="text-xs text-gray-400 mt-1">共 {{ total }} 条处理记录（按物品分组，倒序）</p>
+  </div>
+</div>
+
+<form method="get" action="/history" class="bg-white rounded-lg shadow p-3 mb-4 flex flex-wrap gap-3 items-end text-sm">
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">物品</label>
+    <select name="subject_id" class="border border-gray-300 rounded px-2 py-1.5 w-48">
+      <option value="">全部</option>
+      {% for it in items %}
+      <option value="{{ it.id }}" {% if filters.subject_id == it.id %}selected{% endif %}>{{ it.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">日期从</label>
+    <input name="date_from" type="date" value="{{ filters.date_from }}" class="border border-gray-300 rounded px-2 py-1.5">
+  </div>
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">到</label>
+    <input name="date_to" type="date" value="{{ filters.date_to }}" class="border border-gray-300 rounded px-2 py-1.5">
+  </div>
+  <button type="submit" class="btn-primary">查询</button>
+  <a href="/history" class="text-gray-400 hover:text-gray-600 px-2 py-1.5">重置</a>
+</form>
+
+{% if grouped %}
+<div class="grid md:grid-cols-2 gap-5">
+  {% for subject_name, logs in grouped.items() %}
+  <section class="bg-white rounded-xl shadow p-5">
+    <h2 class="font-semibold mb-3">{{ subject_name }}
+      <span class="text-xs text-gray-400 font-normal">共 {{ logs | length }} 次</span>
+    </h2>
+    <ul class="space-y-3">
+      {% for h in logs %}
+      <li class="flex gap-3 text-sm">
+        <span class="tag tag-green shrink-0">{{ h.handled_date }}</span>
+        <div class="min-w-0">
+          <p class="font-medium">{{ h.action_label }}
+            {% if h.quantity %}<span class="text-gray-500 font-normal">· 数量 {{ h.quantity }}</span>{% endif %}
+            {% if h.cost %}<span class="text-gray-500 font-normal">· {{ h.cost }} 元</span>{% endif %}
+          </p>
+          {% if h.note %}<p class="text-gray-500 text-xs truncate" title="{{ h.note }}">{{ h.note }}</p>{% endif %}
+          <p class="text-xs text-gray-400">操作人 {{ h.operator or '-' }} · {{ h.created_at[:16] if h.created_at else '' }}</p>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% else %}
+<div class="bg-white rounded-xl shadow p-10 text-center text-gray-400">
+  还没有处理记录。在物品清单或首页点「已更换 / 已补货」后，这里会留下时间线。
+</div>
+{% endif %}
+{% endblock %}

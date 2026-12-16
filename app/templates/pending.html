@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex justify-between items-center mb-4">
+  <div>
+    <h1 class="text-xl font-bold">待处理</h1>
+    <p class="text-xs text-gray-400 mt-1">勾选后可批量处理；每条也可单独一键处理（{{ today }}）</p>
+  </div>
+  <div class="flex gap-2">
+    <button onclick="batchHandle('replaced')" class="btn-secondary">批量已更换（周期型）</button>
+    <button onclick="batchHandle('restocked')" class="btn-secondary">批量已补货（库存型）</button>
+  </div>
+</div>
+
+<div class="flex gap-1 mb-3 text-sm">
+  {% for v, t in view_tabs.items() %}
+  <a href="/pending?tab={{ v }}"
+     class="px-4 py-2 rounded-t-md border-b-2 {% if tab == v %}border-emerald-600 text-emerald-700 font-semibold bg-emerald-50{% else %}border-transparent text-gray-500 hover:text-emerald-600{% endif %}">
+    {{ t }}
+  </a>
+  {% endfor %}
+</div>
+
+<div class="bg-white rounded-lg shadow overflow-x-auto">
+  <table class="data-table">
+    <thead>
+      <tr><th><input type="checkbox" id="check-all"></th><th>名称</th><th>分类</th><th>类型</th><th>状态标签</th><th>详情</th><th>操作</th></tr>
+    </thead>
+    <tbody>
+      {% for it in items %}
+      <tr class="{% if it.status_view == 'due' %}bg-red-50{% endif %}">
+        <td><input type="checkbox" class="row-check" value="{{ it.id }}"
+                   data-action="{{ it.handle_action }}" data-name="{{ it.name }}"></td>
+        <td class="font-medium">{{ it.name }}</td>
+        <td>{{ it.category }}</td>
+        <td class="text-xs text-gray-500">{{ it.trigger_type_text }}</td>
+        <td><span class="tag tag-{{ it.status_color }}">{{ it.status_label }}</span></td>
+        <td class="text-xs text-gray-500">
+          {% if it.trigger_type == 'cycle' %}下次 {{ it.next_due_date or '-' }}
+          {% elif it.trigger_type == 'expiry' %}到期 {{ it.expiry_date or '-' }}
+          {% else %}库存 {{ it.current_stock_text }}{{ it.unit }} / 阈值 {{ it.low_stock_threshold_text }}{{ it.unit }}{% endif %}
+        </td>
+        <td>
+          <button onclick="openHandleModal({{ it.id }}, '{{ it.handle_action }}', '{{ it.handle_label }}', '{{ it.name }}')"
+                  class="btn-mini">{{ it.handle_label }}</button>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="text-center text-gray-400 py-6">这个分组下没有待处理项 🎉</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if total_pages > 1 %}
+<div class="flex justify-center gap-2 mt-4 text-sm">
+  {% for p in range(1, total_pages + 1) %}
+    <a href="/pending?tab={{ tab }}&page={{ p }}"
+       class="px-3 py-1 rounded {% if p == page %}bg-emerald-600 text-white{% else %}bg-white border hover:bg-emerald-50{% endif %}">{{ p }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('check-all').addEventListener('change', (e) => {
+  document.querySelectorAll('.row-check').forEach(cb => cb.checked = e.target.checked);
+});
+async function batchHandle(action) {
+  const checked = [...document.querySelectorAll('.row-check:checked')];
+  const targets = checked.filter(cb => cb.dataset.action === action);
+  if (!targets.length) {
+    toast('请先勾选符合该动作的物品（周期型=已更换 / 库存型=已补货）', false);
+    return;
+  }
+  const label = action === 'replaced' ? '已更换' : '已补货';
+  if (!targets.length) return;
+  const today = new Date().toISOString().slice(0, 10);
+  if (!confirm(`确认将选中的 ${targets.length} 条标记为"${label}"（处理日期 ${today}）？`)) return;
+  let okCount = 0, dupCount = 0;
+  for (const cb of targets) {
+    try {
+      const data = await api('POST', '/api/consumables/' + cb.value + '/handle', {
+        action: action, handled_date: today,
+      });
+      if (data.data && data.data.created === false) dupCount += 1;
+      else okCount += 1;
+    } catch (e) { /* 已 toast */ }
+  }
+  toast(`完成：${okCount} 条${dupCount ? `，${dupCount} 条已处理过` : ''}`);
+  setTimeout(() => location.reload(), 600);
+}
+</script>
+{% endblock %}

@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="text-xl font-bold mb-4">提醒记录</h1>
+
+<form method="get" action="/notifications" class="bg-white rounded-lg shadow p-3 mb-4 flex flex-wrap gap-3 items-end text-sm">
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">状态</label>
+    <select name="status" class="border border-gray-300 rounded px-2 py-1.5 w-28">
+      <option value="">全部</option>
+      {% for v, t in [('pending','待发'),('success','成功'),('failed','失败'),('canceled','已取消')] %}
+      <option value="{{ v }}" {% if filters.status == v %}selected{% endif %}>{{ t }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">规则</label>
+    <select name="rule_id" class="border border-gray-300 rounded px-2 py-1.5 w-40">
+      <option value="">全部</option>
+      {% for r in rules %}
+      <option value="{{ r.id }}" {% if filters.rule_id == r.id %}selected{% endif %}>{{ r.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">日期从</label>
+    <input name="date_from" type="date" value="{{ filters.date_from }}" class="border border-gray-300 rounded px-2 py-1.5">
+  </div>
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">到</label>
+    <input name="date_to" type="date" value="{{ filters.date_to }}" class="border border-gray-300 rounded px-2 py-1.5">
+  </div>
+  <button type="submit" class="btn-primary">查询</button>
+  <a href="/notifications" class="text-gray-400 hover:text-gray-600 px-2 py-1.5">重置</a>
+  <a href="/api/consumables/export" class="text-blue-600 px-2 py-1.5 hover:underline">导出物品清单</a>
+</form>
+
+<div class="bg-white rounded-lg shadow overflow-x-auto">
+  <table class="data-table">
+    <thead>
+      <tr><th>ID</th><th>物品</th><th>事件</th><th>本轮锚点</th><th>规则</th><th>通道</th><th>状态</th><th>重试</th><th>失败原因</th><th>时间</th><th>操作</th></tr>
+    </thead>
+    <tbody>
+      {% for n in items %}
+      <tr class="{% if n.status == 'canceled' %}opacity-60{% endif %}">
+        <td class="text-gray-400">#{{ n.id }}</td>
+        <td class="font-medium">{{ n.subject_title }}</td>
+        <td>
+          {% if n.event_kind == 'followup' %}
+            <span class="tag tag-amber">追提醒{% if n.followup_seq %}第 {{ n.followup_seq }} 批{% endif %}{% if n.overdue_days %}（已超 {{ n.overdue_days }} 天）{% endif %}</span>
+          {% else %}
+            <span class="tag tag-blue">{{ '当日/即时' if n.trigger_level == 0 else '提前 ' ~ n.trigger_level ~ ' 天' }}</span>
+          {% endif %}
+        </td>
+        <td class="text-xs text-gray-400">{{ n.period_key }}</td>
+        <td>{{ n.rule_name }}</td>
+        <td>{{ n.channel_name }}</td>
+        <td>
+          {% if n.status == 'success' %}<span class="tag tag-green">成功</span>
+          {% elif n.status == 'failed' %}<span class="tag tag-red">失败</span>
+          {% elif n.status == 'canceled' %}<span class="tag tag-gray" title="{{ n.last_error or '' }}">已取消</span>
+          {% else %}<span class="tag tag-gray">待发{% if n.batch_ref == 'budget_fallback' %}(额度顺延){% endif %}</span>{% endif %}
+        </td>
+        <td>{{ n.retry_count }}</td>
+        <td class="text-xs text-red-500 max-w-[220px] truncate" title="{{ n.last_error or '' }}">{{ n.last_error or '-' }}</td>
+        <td class="text-xs text-gray-500">
+          <div>计划 {{ n.scheduled_at[:16] if n.scheduled_at else '-' }}</div>
+          {% if n.sent_at %}<div>发送 {{ n.sent_at[:16] }}</div>{% endif %}
+        </td>
+        <td>
+          {% if is_admin and n.status in ('failed', 'pending') %}
+          <button onclick="resend({{ n.id }})" class="text-emerald-600 hover:underline">重发</button>
+          {% endif %}
+          <button onclick="showContent({{ n.id }})" class="text-blue-600 hover:underline ml-2">内容</button>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="11" class="text-center text-gray-400 py-6">暂无提醒记录</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if total_pages > 1 %}
+<div class="flex justify-center gap-2 mt-4 text-sm">
+  {% for p in range(1, total_pages + 1) %}
+    <a href="/notifications?status={{ filters.status }}&rule_id={{ filters.rule_id }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}&page={{ p }}"
+       class="px-3 py-1 rounded {% if p == page %}bg-emerald-600 text-white{% else %}bg-white border hover:bg-emerald-50{% endif %}">{{ p }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div id="content-modal" class="modal-backdrop hidden">
+  <div class="modal-box max-w-xl">
+    <h3 class="font-bold mb-3">发送内容</h3>
+    <div id="content-body" class="text-sm bg-gray-50 border rounded p-3 whitespace-pre-wrap max-h-72 overflow-auto"></div>
+    <div class="text-right mt-4"><button onclick="closeModal('content-modal')" class="btn-primary">关闭</button></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let contents = {};
+async function showContent(id) {
+  if (!contents[id]) {
+    const all = await api('GET', '/api/notifications?page=1&size=200');
+    for (const it of all.data.items) contents[it.id] = it.content;
+  }
+  document.getElementById('content-body').textContent = contents[id] || '（无内容）';
+  openModal('content-modal');
+}
+async function resend(id) {
+  if (!confirm('确认重发该条提醒？')) return;
+  const data = await api('POST', '/api/notifications/' + id + '/resend');
+  if (data.data.ok) toast('重发成功');
+  else toast('重发后仍失败：' + (data.data.last_error || ''), false);
+  location.reload();
+}
+(async () => {
+  try {
+    const all = await api('GET', '/api/notifications?page=1&size=200');
+    for (const it of all.data.items) contents[it.id] = it.content;
+  } catch (e) { /* 忽略 */ }
+})();
+</script>
+{% endblock %}

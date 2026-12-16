@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex justify-between items-end mb-4">
+  <div>
+    <h1 class="text-xl font-bold">家庭成员</h1>
+    <p class="text-xs text-gray-400 mt-1">
+      每人一个账号：登录后做的"已更换 / 已补货"都会记在操作人名下。停用代替删除，历史留痕保留。
+    </p>
+  </div>
+</div>
+
+<div class="bg-white rounded-xl shadow p-4 mb-5">
+  <h2 class="section-title">新增成员</h2>
+  <form id="user-form" class="flex flex-wrap gap-3 items-end text-sm">
+    <div>
+      <label class="form-label">用户名</label>
+      <input name="username" required maxlength="50" class="form-input w-40" placeholder="如 alice">
+    </div>
+    <div>
+      <label class="form-label">初始密码（≥6 位）</label>
+      <input name="password" type="password" required minlength="6" maxlength="64" class="form-input w-44">
+    </div>
+    <div>
+      <label class="form-label">角色</label>
+      <select name="role" class="form-input w-32">
+        <option value="operator">家庭成员</option>
+        <option value="admin">管理员</option>
+      </select>
+    </div>
+    <button type="submit" class="btn-primary">＋ 添加</button>
+  </form>
+</div>
+
+<div class="bg-white rounded-lg shadow overflow-x-auto">
+  <table class="data-table">
+    <thead>
+      <tr><th>ID</th><th>用户名</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr>
+    </thead>
+    <tbody>
+      {% for m in members %}
+      <tr class="{% if not m.enabled %}opacity-60{% endif %}">
+        <td class="text-gray-400">#{{ m.id }}</td>
+        <td class="font-medium">{{ m.username }}</td>
+        <td>
+          {% if m.role == 'admin' %}<span class="tag tag-blue">管理员</span>
+          {% else %}<span class="tag tag-green">家庭成员</span>{% endif %}
+        </td>
+        <td>
+          {% if m.enabled %}<span class="tag tag-green">正常</span>
+          {% else %}<span class="tag tag-gray">已停用</span>{% endif %}
+        </td>
+        <td class="text-xs text-gray-500">{{ m.created_at[:19] if m.created_at else '-' }}</td>
+        <td class="whitespace-nowrap">
+          <button onclick="resetPwd({{ m.id }}, '{{ m.username }}')" class="text-blue-600 hover:underline">重置密码</button>
+          {% if m.enabled %}
+          <button onclick="toggleUser({{ m.id }}, false, '{{ m.username }}')" class="text-amber-600 hover:underline ml-3">停用</button>
+          {% else %}
+          <button onclick="toggleUser({{ m.id }}, true, '{{ m.username }}')" class="text-emerald-600 hover:underline ml-3">启用</button>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="text-center text-gray-400 py-6">还没有成员账号</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('user-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api('POST', '/api/users', {
+      username: f.username.value.trim(),
+      password: f.password.value,
+      role: f.role.value,
+    });
+    toast('成员已添加');
+    setTimeout(() => location.reload(), 500);
+  } catch (ex) { /* api() 已 toast */ }
+});
+
+async function resetPwd(id, name) {
+  const pwd = prompt(`给「${name}」设置新密码（至少 6 位）`);
+  if (!pwd) return;
+  if (pwd.length < 6) { toast('密码至少 6 位', false); return; }
+  try {
+    await api('POST', '/api/users/' + id + '/password', {password: pwd});
+    toast('密码已重置');
+  } catch (ex) { /* api() 已 toast */ }
+}
+
+async function toggleUser(id, enabled, name) {
+  if (!confirm(`确认${enabled ? '启用' : '停用'}「${name}」？${enabled ? '' : '\n停用后该账号无法登录，历史操作记录保留。'}`)) return;
+  try {
+    await api('POST', '/api/users/' + id + '/enabled', {enabled: enabled});
+    toast(enabled ? '已启用' : '已停用');
+    setTimeout(() => location.reload(), 500);
+  } catch (ex) { /* api() 已 toast */ }
+}
+</script>
+{% endblock %}

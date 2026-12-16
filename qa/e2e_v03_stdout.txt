@@ -1,0 +1,360 @@
+[setup] 已复制 app.db -> e2e_v03.db（主库不动，-shm 被占用）
+
+==============================================================================
+前置：登录与规则/通道基线
+==============================================================================
+[PASS] PRE-1 admin 可登录（账号体系保留）
+       预期: 0
+       实际: 0
+[PASS] PRE-2 operator1 可登录（每人一个账号）
+       预期: 0
+       实际: 0
+[PASS] PRE-3 三套规则齐备（cycle / expiry / stock）
+       预期: 三种 trigger_type 各至少 1 条规则
+       实际: cycle=True expiry=True stock=True
+[PASS] PRE-4 存在启用的通知通道（扫描可发送）
+       预期: >=1 条 enabled 通道
+       实际: channel_id=1
+
+==============================================================================
+R0 迁移库可用性（阻塞级缺陷，先于功能验证）
+==============================================================================
+[PASS] R0-1 迁移库上新增周期型物品（核心用例）
+       预期: code=0（周期型没有库存，current_stock 应为 NULL）
+       实际: code=0 msg=已保存
+[PASS] R0-2 迁移库上新增保质期型物品
+       预期: code=0
+       实际: code=0
+[PASS] R0-3 迁移库上 Excel 导入周期型行（导入链路同一根因）
+       预期: code=0 且 success=1
+       实际: code=0 success=1
+[PASS] R0-4 迁移库上编辑周期型物品（改类型/改日期后保存）
+       预期: 未报错
+       实际: 未报错
+[setup] 无需放宽（迁移库 current_stock 已可空，0003 已生效）
+
+==============================================================================
+R1 轮次去重语义（本次重构核心）
+==============================================================================
+[PASS] R1-1a 创建周期型：next_due_date 自动 = 上次更换日 + 6 个月
+       预期: 2026-11-17
+       实际: 2026-11-17
+[PASS] R1-1b 创建周期型：period_key 锚点 = c:<下次到期日>
+       预期: c:2026-11-17
+       实际: c:2026-11-17
+[PASS] R1-1c 上次更换=今天-6 个月、周期 6 个月 -> 扫描命中今天到期提醒
+       预期: >=1 条 notification（event=level, period=c:today）
+       实际: hit=4 rows=[('level', 'c:2026-11-17', 'success')]
+[PASS] R1-1d 到期当天文案家居化（含「该换了」）
+       预期: content 含「该换了」
+       实际: 【该换了】QA-滤芯-该换 还有 0 天到更换周期（2026-11-17），可以准备更换了。
+[PASS] R1-2 同一天重跑扫描：新增通知必须为 0（同轮同级只一次）
+       预期: 6
+       实际: 6
+[PASS] R1-2b 重跑口径：无新占位（reserved=0，命中被唯一索引跳过）
+       预期: reserved=0
+       实际: reserved=0 skipped_dup=4
+[PASS] R1-3 到期后第 2 天 -> 产出第 1 批追提醒（F1 / seq=1 / overdue=2）
+       预期: 1 条 followup，seq=1，overdue_days=2
+       实际: [('followup', 1, 2)]
+[PASS] R1-3b 追提醒文案含「已超过更换时间 2 天」并提示点已更换重新计时
+       预期: content 含该文案
+       实际: 【已超期】QA-滤芯-追提醒 已超过更换时间 2 天，换好后点一下「已更换」就会自动重新计时。
+[PASS] R1-4 到期后第 4 天 -> 追加第 2 批（F2），followup_seq 递增不重复
+       预期: [1, 2]
+       实际: [1, 2]
+[PASS] R1-4b 全库 dedup_key 无重复（唯一索引兜底）
+       预期: 0
+       实际: 0
+[PASS] R1-5 到期后第 3 天（不被间隔 2 整除）-> 当天不产出追提醒
+       预期: 2
+       实际: 2
+[PASS] R1-6a 超期 61 天（> followup_max_days=60）-> 不再产出 hit、不写通知
+       预期: 0
+       实际: 0
+[PASS] R1-6b 超上限后清单仍标红（降级为页面红色标记）
+       预期: status_view=due 且标签「已超 61 天」
+       实际: [('QA-滤芯-超上限', 'due', '已超 61 天')]
+[PASS] R1-7a 点已更换 -> next_due_date 推到 6 个月后
+       预期: 2027-05-17
+       实际: 2027-05-17
+[PASS] R1-7b 点已更换 -> period_key 切到新锚点（进入新轮次）
+       预期: c:2027-05-17
+       实际: c:2027-05-17
+[PASS] R1-7c 换完立即重跑扫描：不得为旧轮次发任何消息
+       预期: 通知行数不变（旧 period 不再产生候选命中）
+       实际: before=1 after=1
+[PASS] R1-7d 新轮次：到期日改到 7 天后 -> 级别提醒可再次发出（L7）
+       预期: 1 条 level 且 period_key=c:<today+7>
+       实际: 1 条
+[PASS] R1-9 发送前 period_key 复核：轮次已变的 pending -> canceled 且不发送
+       预期: status=canceled / canceled=1 / sent=0 / failed=0
+       实际: status=canceled canceled=1 sent=0 failed=0 reason=轮次已变更（用户已处理该物品
+[PASS] R1-9b 取消原因记为轮次变更（可排障），不计入失败率
+       预期: 轮次已变更（用户已处…
+       实际: 轮次已变更（用户已处理该物品），本条取消
+
+==============================================================================
+R2 一键处理正确性与幂等
+==============================================================================
+[PASS] R2-1a 首次提交 created=true
+       预期: True
+       实际: True
+[PASS] R2-1b 重复提交（双击/重试）created=false 且不报错
+       预期: code=0 且 created=false
+       实际: code=0 created=False
+[PASS] R2-1c 重复提交只产生 1 条 replacement_log 且 operator=登录人
+       预期: (1, 'operator1')
+       实际: (1, 'operator1')
+[PASS] R2-1d 重复提交 next_due_date 只重算一次（两次返回值一致）
+       预期: 2027-05-17
+       实际: 2027-05-17
+[PASS] R2-2a 给保质期型发 replaced -> 2004 动作与类型不匹配
+       预期: 2004
+       实际: 2004
+[PASS] R2-2b 被拒后状态不变（仍 in_use 且无日志）
+       预期: ('in_use', 0)
+       实际: ('in_use', 0)
+[PASS] R2-3 提前更换允许，并按实际更换日重置 6 个月
+       预期: (True, '2027-05-17', '2026-11-17')
+       实际: (True, '2027-05-17', '2026-11-17')
+[PASS] R2-4a 补记过去日期：按补记日重置计时
+       预期: 2027-02-09
+       实际: 2027-02-09
+[PASS] R2-4b 补记不生成历史提醒（无 notification 行）
+       预期: 0
+       实际: 0
+[PASS] R2-5a 历史里显示真实操作人（operator1，非 admin）
+       预期: operator1
+       实际: operator1
+[PASS] R2-5b operator 必填：空处理人 -> 1001 参数错误
+       预期: 1001
+       实际: 1001
+[PASS] R2-6a 库存 0.5 <= 阈值 1 -> 扫描产出即时提醒（L0 / period=s:init）
+       预期: 1 条 level 且 period=s:init
+       实际: [('level', 's:init', 'success')]
+[PASS] R2-6b 同一补货轮次重跑 -> 0 条新增（不重复刷屏）
+       预期: 1
+       实际: 1
+[PASS] R2-6c 已补货 -> current_stock 恢复为阈值 2 倍（0.5 -> 2）
+       预期: 2.0
+       实际: 2.0
+[PASS] R2-6c2 handle 返回体 current_stock 为数值（与 schemas/handle.py 的 float 声明一致）
+       预期: 数值 2.0
+       实际: 返回 2.0（float）/ 库内 2
+[PASS] R2-6d 补货后不再命中（解除提醒）
+       预期: 1
+       实际: 1
+[PASS] R2-6e 再次跌破阈值 -> 新轮次（s:<today>）可再提醒一次
+       预期: 通知 +1 且新行 period_key=s:<today>
+       实际: [('s:init', 'level'), ('s:2026-11-17', 'level')]
+[PASS] R2-7a 保质期型过期 1 天 -> 过期提醒一次（F1）
+       预期: 1 条 followup 且 seq=1
+       实际: [('followup', 1, 1)]
+[PASS] R2-7b 同一轮次重跑 -> 0 条新增
+       预期: 1
+       实际: 1
+[PASS] R2-7c 已用完 -> status=archived
+       预期: archived
+       实际: archived
+[PASS] R2-7d 归档后不再被扫描（无新增通知）
+       预期: 1
+       实际: 1
+[PASS] R2-7e 归档物品可在「历史归档」视图查到
+       预期: 归档视图含 QA-过期牛奶粉
+       实际: 共 3 条
+[PASS] R2-7f handle 返回体带 created/log_id（可追溯）
+       预期: created=true 且 log_id 非空
+       实际: created=True log_id=6
+
+==============================================================================
+R4-b 反向验证：旧模板占位符渲染不炸（端到端）
+==============================================================================
+{"ts": "2026-11-17T21:23:45+0800", "level": "WARNING", "module": "app.engine.renderer", "event": "event=retired_placeholder placeholder=batch_no"}
+{"ts": "2026-11-17T21:23:45+0800", "level": "WARNING", "module": "app.engine.renderer", "event": "event=retired_placeholder placeholder=quantity"}
+{"ts": "2026-11-17T21:23:45+0800", "level": "WARNING", "module": "app.engine.renderer", "event": "event=retired_placeholder placeholder=location"}
+{"ts": "2026-11-17T21:23:45+0800", "level": "WARNING", "module": "app.engine.renderer", "event": "event=retired_placeholder placeholder=owner"}
+[PASS] R4-b1 含 {batch_no}/{location}/{owner}/{quantity} 的旧模板可正常扫描发送
+       预期: hit>=1 且该条通知 status=success
+       实际: hit=1 rows=[('success', '【耗材到期提醒】QA-旧模板物品（批次 ）有效期至 ，剩余 2 天。数量')]
+[PASS] R4-b2 退役占位符渲染为空串：不抛异常、不残留大括号
+       预期: content 无 { 也无 }
+       实际: 【耗材到期提醒】QA-旧模板物品（批次 ）有效期至 ，剩余 2 天。数量：个，存放：，责任人：。请及时安排使用或处置。
+[PASS] R4-b3 仍在用的占位符正常填充（name）
+       预期: content 含物品名
+       实际: 【耗材到期提醒】QA-旧模板物品（批次 ）有效期至 ，剩余 2 天。数量：个，存放：，责任人：。请及时安排使用或处置。
+
+==============================================================================
+R3 页面与用户可感知口径（真实 uvicorn + HTTP）
+==============================================================================
+[PASS] R3-1a 首页三卡标题齐备（该换了 / 快到期 / 该补货）
+       预期: ['该换了', '快到期', '该补货']
+       实际: ['该换了', '快到期', '该补货']
+[PASS] R3-1b/due 「该换了」卡：计数与逐条明细与库内数据一致（Top5）
+       预期: total=6，展示 5 条且均属该桶
+       实际: total=6，展示 5 条 ['QA-滤芯-超上限', 'QA-滤芯-追提醒', 'QA-R0-周期型']
+[PASS] R3-1b/soon 「快到期」卡：计数与逐条明细与库内数据一致（Top5）
+       预期: total=3，展示 3 条且均属该桶
+       实际: total=3，展示 3 条 ['QA-旧模板物品', 'QA-标签-快到期', 'QA-滤芯-换新后']
+[PASS] R3-1b/stock 「该补货」卡：计数与逐条明细与库内数据一致（Top5）
+       预期: total=2，展示 2 条且均属该桶
+       实际: total=2，展示 2 条 ['QA-标签-库存', 'QA-洗衣液']
+[PASS] R3-2/QA-标签-快到期 清单页状态标签文案 + 四色标签正确
+       预期: ('amber', '还剩 3 天')
+       实际: ('amber', '还剩 3 天')
+[PASS] R3-2/QA-标签-正常 清单页状态标签文案 + 四色标签正确
+       预期: ('green', '还剩 20 天')
+       实际: ('green', '还剩 20 天')
+[PASS] R3-2/QA-滤芯-该换 清单页状态标签文案 + 四色标签正确
+       预期: ('red', '今天该换')
+       实际: ('red', '今天该换')
+[PASS] R3-2/QA-滤芯-超上限 清单页状态标签文案 + 四色标签正确
+       预期: ('red', '已超 61 天')
+       实际: ('red', '已超 61 天')
+[PASS] R3-2/QA-标签-库存 清单页状态标签文案 + 四色标签正确
+       预期: ('orange', '库存 0.5')
+       实际: ('orange', '库存 0.5')
+[PASS] R3-3a 新增页含三类型字段分组（cycle/expiry/stock）
+       预期: {'cycle', 'expiry', 'stock'}
+       实际: {'cycle', 'expiry', 'stock'}
+[PASS] R3-3b 字段分组按类型 JS 显隐（hidden 类），而非把控件置灰 disabled
+       预期: 存在 classList.toggle('hidden') 且表单控件无 disabled 属性
+       实际: toggle_hidden=True disabled_form_controls=0
+[PASS] R3-3c/周期型 编辑页默认选中该物品的提醒类型（周期型）
+       预期: ['cycle']
+       实际: ['cycle']
+[PASS] R3-3c/保质期型 编辑页默认选中该物品的提醒类型（保质期型）
+       预期: ['expiry']
+       实际: ['expiry']
+[PASS] R3-3c/库存型 编辑页默认选中该物品的提醒类型（库存型）
+       预期: ['stock']
+       实际: ['stock']
+[PASS] R3-4a 改类型/改下次到期日/改上次更换日 -> 保存前 confirm 拦截
+       预期: 存在 confirm() 且三个触发条件齐备
+       实际: ok=True
+[PASS] R3-4b 确认后 toast 提示已重新计时
+       预期: 含「已按新日期重新计时」
+       实际: True
+[PASS] R3-5a 归档物品不出现在首页三卡
+       预期: 首页不含 QA-过期牛奶粉
+       实际: 是否出现=False
+[PASS] R3-5b 归档物品不在清单默认视图，但「历史归档」入口可见
+       预期: 默认视图无 / 归档视图有
+       实际: 默认=False 归档=True
+[PASS] R3-6a admin 可打开家庭成员管理页（新增/重置密码/停用入口齐备）
+       预期: 200 且含「新增成员」「重置密码」「停用」
+       实际: status=200
+[PASS] R3-6b operator 访问 /members 被拒（302 回首页）
+       预期: (302, '/')
+       实际: (302, '/')
+[PASS] R3-6c operator 新增账号 -> 3002 无权限
+       预期: 3002
+       实际: 3002
+[PASS] R3-6d 新成员账号可登录（每人一个账号）
+       预期: 0
+       实际: 0
+[PASS] R3-6e 用新账号点已更换 -> 历史里显示该成员名
+       预期: qa_member
+       实际: qa_member
+[PASS] R3-6f 停用后该账号立即无法登录（3002 账号已停用）
+       预期: 3002
+       实际: 3002
+[PASS] R3-6g 重置密码后新密码可登录、旧密码失效
+       预期: (0, 3001)
+       实际: (0, 3001)
+[PASS] R3-6h 停用/重置密码不删历史处理记录（留痕）
+       预期: >=1
+       实际: 1
+[PASS] R3-7a 未登录访问 /api/consumables -> 3001
+       预期: 3001
+       实际: 3001
+[PASS] R3-7b operator 改规则 -> 3002
+       预期: 3002
+       实际: 3002
+[PASS] R3-7c SQL 注入 keyword 抽查：不报错、不越权返回全表、表未被破坏
+       预期: code=0 且 total=0 且行数不变
+       实际: code=0 total=0 rows=20
+[PASS] R3-7d channel.config 仍是密文（Fernet token，非明文 JSON）
+       预期: 以 gAAAA 开头
+       实际: gAAAAABq-7rl5J0k
+
+==============================================================================
+R5 回归：Excel 导入导出闭环
+==============================================================================
+[PASS] R5-1a 三种类型混合导入 -> 全部成功
+       预期: (3, 0)
+       实际: (3, 0)
+[PASS] R5-1b 导入后库内行数 +3
+       预期: 23
+       实际: 23
+[PASS] R5-2a 含非法行 -> 整批回滚（success=0 + 行级原因 + 行数不变）
+       预期: success=0 且有失败行 且行数=23
+       实际: success=0 failures=[(4, '周期型必须填写上次更换日期')] 行数=23
+[PASS] R5-3a 导出接口返回 xlsx（PK 文件头）
+       预期: True
+       实际: True
+[PASS] R5-3b 导出再导入闭环：整批成功、无行级失败（表头兼容）
+       预期: success=20 failures=0
+       实际: success=20 failures=[]
+
+==============================================================================
+R4 迁移正确性（副本库跑 alembic upgrade head，不动主库）
+==============================================================================
+[PASS] R4-0 v0.2 备份库可升级到 head（alembic upgrade head 返回 0）
+       预期: returncode=0
+       实际: returncode=0 尾部：[0003] 自检通过：current_stock 可空
+[PASS] R4-0b 迁移链 head 落在 0003（nullable 对齐迁移必须在链尾生效）
+       预期: 0003v03nullable
+       实际: 0003v03nullable
+[PASS] R4-1 consumable 退役列已删除（batch_no/supplier/location/sku_code/spec/owner/has_expiry）
+       预期: set()
+       实际: set()
+[PASS] R4-2 consumable 新增列齐备（8 列）
+       预期: 8 列全在
+       实际: ['current_stock', 'cycle_days', 'cycle_months', 'last_handled_at', 'last_replaced_date', 'low_stock_threshold', 'next_due_date', 'trigger_type']
+[PASS] R4-2b 迁移后 current_stock 必须可空（周期型/保质期型没有库存）
+       预期: 0
+       实际: 0
+[PASS] R4-2c 退役列 repeat_policy / expire_silence_days 已放宽为可空（v0.3 不再写）
+       预期: (0, 0)
+       实际: (0, 0)
+[PASS] R4-3a 历史行全部归档（status=archived）
+       预期: (2, 2)
+       实际: (2, 2)
+[PASS] R4-3b 历史行 trigger_type 统一回填 expiry
+       预期: [('expiry',)]
+       实际: [('expiry',)]
+[PASS] R4-4 consumable_v02_bak 保留退役列备份
+       预期: 含 batch_no/location/owner/quantity
+       实际: ['batch_no', 'location', 'owner', 'quantity']
+[PASS] R4-5a replacement_log 表已建且初始为空
+       预期: 存在且 0 行
+       实际: 存在，行数=0
+[PASS] R4-5b replacement_log 具备幂等唯一索引（subject,action,date）
+       预期: >=1 个 unique 索引
+       实际: ['sqlite_autoindex_replacement_log_1']
+[PASS] R4-6 notification 新增 4 列（period_key/event_kind/followup_seq/overdue_days）
+       预期: 4 列全在
+       实际: ['period_key', 'event_kind', 'followup_seq', 'overdue_days']
+[PASS] R4-7a 默认 cycle 规则参数：advance=[7,3,0] + 追提醒 2 天 / 上限 60 天
+       预期: ('[7, 3, 0]', 'followup', 2, 60)
+       实际: ('[7, 3, 0]', 'followup', 2, 60)
+[PASS] R4-7b 默认 stock 规则参数：advance=[0] + 不追提醒
+       预期: ('[0]', 'none')
+       实际: ('[0]', 'none')
+[PASS] R4-7c expiry 规则存在且策略 once（过期只提醒一次）
+       预期: 存在且 overdue_policy=once
+       实际: advance=[30, 7, 1, 0] policy=once
+[PASS] R4-7d 提示：expiry advance 沿用 v0.2 既有配置 [30,7,1,0]（迁移不覆盖用户自定义）
+       预期: 保留 [30, 7, 1, 0]
+       实际: [30, 7, 1, 0]
+[PASS] R4-8 模板清洗：迁移后规则模板不含退役占位符
+       预期: 0 条含 {batch_no}/{quantity}/{location}/{owner}
+       实际: 已全部改写
+[PASS] R4-9 迁移后的真实模板串逐个渲染：不抛异常、无残留占位符
+       预期: 全部可渲染且无 {} 残留
+       实际: crashed=[] braces_left=[]
+
+==============================================================================
+验证点合计 106，PASS 106，FAIL 0
+==============================================================================

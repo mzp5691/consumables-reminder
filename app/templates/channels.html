@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex justify-between items-center mb-4">
+  <h1 class="text-xl font-bold">通知渠道配置</h1>
+  <span class="text-xs text-gray-400">token 等敏感配置 Fernet 加密落库 · 消息经第三方平台转发，请评估合规性</span>
+</div>
+
+<div class="bg-white rounded-lg shadow overflow-x-auto">
+  <table class="data-table">
+    <thead>
+      <tr><th>名称</th><th>类型</th><th>接收目标</th><th>今日已发/上限</th><th>最近测试</th><th>状态</th><th>操作</th></tr>
+    </thead>
+    <tbody>
+      {% for c in channels %}
+      <tr>
+        <td class="font-medium">{{ c.name }}</td>
+        <td>{{ c.channel_type_text }}</td>
+        <td class="text-xs text-gray-500 max-w-[200px] truncate" title="{{ c.target }}">{{ c.target or '-' }}</td>
+        <td>
+          {% set pct = (c.today_sent * 100 / c.today_budget) | round | int if c.today_budget > 0 else 100 %}
+          <span class="{% if pct >= 100 %}text-red-600 font-semibold{% elif pct >= 80 %}text-amber-600{% endif %}">
+            {{ c.today_sent }} / {{ c.today_budget }}
+          </span>
+        </td>
+        <td class="text-xs">
+          {% if c.last_test_at %}
+            {{ c.last_test_at }}
+            <span class="tag {{ 'tag-green' if c.last_test_result == 'success' else 'tag-red' }}">{{ c.last_test_result }}</span>
+          {% else %}-{% endif %}
+        </td>
+        <td>
+          <span class="tag {{ 'tag-green' if c.enabled else 'tag-gray' }}">{{ '启用' if c.enabled else '停用' }}</span>
+        </td>
+        <td class="whitespace-nowrap">
+          <button onclick='openChannelModal({{ c | tojson }})' class="text-blue-600 hover:underline">编辑</button>
+          <button onclick="testChannel({{ c.id }})" class="text-emerald-600 hover:underline ml-2">测试连通</button>
+          <button onclick="delChannel({{ c.id }})" class="text-red-500 hover:underline ml-2">删除</button>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="text-center text-gray-400 py-6">还没有通道。可先建一个 Mock 类型通道用于内网演示（消息直接标记成功）。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="mt-4 bg-white rounded-lg shadow p-4">
+  <button onclick="openChannelModal()" class="btn-primary">＋ 新建通道</button>
+  <p class="text-xs text-gray-400 mt-2">
+    PushPlus：微信扫码登录 pushplus.plus 获取 token，建"群组(topic)"获得群组编码填入接收目标。
+    WxPusher：wxpusher.zjiecode.com 创建应用获取 appToken，主题 topicId 填入接收目标（如 [123]）。
+    接收人需关注对应公众号并加入群组/主题。
+  </p>
+</div>
+
+<!-- 通道表单弹窗 -->
+<div id="channel-modal" class="modal-backdrop hidden">
+  <div class="modal-box max-w-lg">
+    <h3 id="channel-modal-title" class="font-bold mb-4 text-lg">新建通道</h3>
+    <form id="channel-form" class="space-y-3 text-sm">
+      <div>
+        <label class="form-label">通道名称 <span class="text-red-500">*</span></label>
+        <input name="name" required maxlength="100" class="form-input" placeholder="如：行政耗材接收组">
+      </div>
+      <div>
+        <label class="form-label">通道类型</label>
+        <select name="channel_type" id="channel-type" class="form-input" onchange="syncConfigFields()">
+          {% for k, v in channel_types.items() %}
+          <option value="{{ k }}">{{ v }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div id="config-fields" class="space-y-3"></div>
+      <div>
+        <label class="form-label">接收目标（PushPlus 群组编码 / WxPusher topicId 如 [123] / 企微留空）</label>
+        <input name="target" maxlength="200" class="form-input">
+      </div>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="enabled" checked class="w-4 h-4 accent-blue-600"> 启用
+      </label>
+      <p id="channel-error" class="text-sm text-red-500 hidden"></p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal('channel-modal')" class="btn-secondary">取消</button>
+        <button type="submit" class="btn-primary">保 存</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const TYPE_FIELDS = {{ defaults.fields | tojson }};
+const TYPE_LABELS = {{ {
+  'pushplus': {'token': 'PushPlus token'},
+  'wxpusher': {'app_token': 'WxPusher appToken', 'url': '跳转链接 URL（可空）'},
+  'wecom_webhook': {'webhook_url': '企微群机器人 Webhook URL'},
+  'mock': {},
+} | tojson }};
+const DEFAULT_CONFIG = {{ defaults.config_default | tojson }};
+
+function syncConfigFields(existing) {
+  const t = document.getElementById('channel-type').value;
+  const wrap = document.getElementById('config-fields');
+  const labels = TYPE_LABELS[t] || {};
+  wrap.innerHTML = '';
+  for (const key of (TYPE_FIELDS[t] || [])) {
+    const val = existing && existing.config_keys.includes(key) ? '' : (DEFAULT_CONFIG[t] && DEFAULT_CONFIG[t][key]) || '';
+    const div = document.createElement('div');
+    div.innerHTML = `<label class="form-label">${labels[key] || key}</label>
+      <input name="cfg_${key}" class="form-input" type="password" placeholder="留空则不修改" value="${val}">`;
+    wrap.appendChild(div);
+  }
+}
+function openChannelModal(ch) {
+  const form = document.getElementById('channel-form');
+  form.reset();
+  document.getElementById('channel-modal-title').textContent = ch ? '编辑通道' : '新建通道';
+  form.dataset.id = ch ? ch.id : '';
+  if (ch) {
+    form.name.value = ch.name;
+    form.channel_type.value = ch.channel_type;
+    form.target.value = ch.target;
+    form.enabled.checked = ch.enabled;
+  }
+  syncConfigFields(ch);
+  openModal('channel-modal');
+}
+document.getElementById('channel-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const err = document.getElementById('channel-error');
+  err.classList.add('hidden');
+  const config = {};
+  for (const key of (TYPE_FIELDS[form.channel_type.value] || [])) {
+    const v = form['cfg_' + key].value.trim();
+    if (v) config[key] = v;
+  }
+  const body = {
+    name: form.name.value,
+    channel_type: form.channel_type.value,
+    config: config,
+    target: form.target.value,
+    enabled: form.enabled.checked,
+  };
+  const id = form.dataset.id;
+  try {
+    if (id) await api('PUT', '/api/channels/' + id, body);
+    else await api('POST', '/api/channels', body);
+    toast('通道已保存');
+    closeModal('channel-modal');
+    location.reload();
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.classList.remove('hidden');
+  }
+});
+async function testChannel(id) {
+  if (!confirm('发送一条测试消息验证连通性？')) return;
+  const data = await api('POST', '/api/channels/' + id + '/test');
+  if (data.data.ok) toast('测试消息已发出，请查收');
+  else toast('测试失败：' + data.data.error_kind + ' ' + (data.data.raw_error || ''), false);
+  location.reload();
+}
+async function delChannel(id) {
+  if (!confirm('确认删除该通道？')) return;
+  await api('DELETE', '/api/channels/' + id);
+  toast('已删除');
+  location.reload();
+}
+</script>
+{% endblock %}

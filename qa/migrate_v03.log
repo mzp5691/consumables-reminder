@@ -1,0 +1,10 @@
+[0002] 历史数据归档：总 2 条，archived 2 条（不参与提醒）
+[0002] 模板清洗：rule id=1 含退役占位符 -> 已改写
+[0002] 已补齐默认规则：['cycle', 'stock']
+[0002] 自检① replacement_log 行数 = 0
+[0002] 自检② consumable 按状态分组 = [('archived', 2)]
+[0002] 自检③ consumable 索引 = ['idx_consumable_category', 'idx_consumable_expiry', 'idx_consumable_name', 'idx_consumable_next_due', 'idx_consumable_status', 'idx_consumable_trigger_type']
+[0003] consumable.current_stock 已放宽为可空（周期型/保质期型无库存）
+[0003] reminder_rule.repeat_policy 已放宽为可空（deprecated）
+[0003] reminder_rule.expire_silence_days 已放宽为可空（deprecated）
+[0003] 自检通过：current_stock 可空

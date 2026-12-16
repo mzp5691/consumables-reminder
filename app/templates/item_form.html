@@ -1,0 +1,235 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="text-xl font-bold mb-4">{{ '编辑物品' if item else '添加物品' }}</h1>
+
+<form id="item-form" class="bg-white rounded-xl shadow p-6 max-w-3xl space-y-6"
+      data-item-id="{{ item.id if item else '' }}"
+      data-trigger="{{ item.trigger_type if item else 'cycle' }}">
+  <!-- 第一步：选提醒类型 -->
+  <div>
+    <h2 class="section-title">① 提醒类型</h2>
+    <div class="grid md:grid-cols-3 gap-3" id="type-selector">
+      {% for t in trigger_types %}
+      <label class="type-card cursor-pointer border rounded-lg p-3 hover:border-emerald-400"
+             data-type="{{ t }}">
+        <input type="radio" name="trigger_type" value="{{ t }}" class="mr-1 align-middle"
+               {% if (item and item.trigger_type == t) or (not item and t == 'cycle') %}checked{% endif %}>
+        <span class="font-medium align-middle">{{ trigger_short[t] }}</span>
+        <p class="text-xs text-gray-400 mt-1">
+          {% if t == 'cycle' %}滤芯、牙刷、滤网：按周期自动重新计时
+          {% elif t == 'expiry' %}药品、食品、化妆品：看到期日
+          {% else %}洗衣液、纸巾：库存不足提醒{% endif %}
+        </p>
+      </label>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div>
+    <h2 class="section-title">② 基本信息</h2>
+    <div class="grid md:grid-cols-3 gap-4">
+      <div class="md:col-span-2">
+        <label class="form-label">物品名称 <span class="text-red-500">*</span></label>
+        <input name="name" required maxlength="200" value="{{ item.name if item else '' }}" class="form-input">
+      </div>
+      <div>
+        <label class="form-label">分类</label>
+        <input name="category" list="category-list" maxlength="100"
+               value="{{ item.category if item else '其他' }}" class="form-input">
+        <datalist id="category-list">
+          {% for c in default_categories %}<option value="{{ c }}">{% endfor %}
+        </datalist>
+      </div>
+    </div>
+  </div>
+
+  <!-- 周期型字段 -->
+  <div data-section="cycle">
+    <h2 class="section-title">③ 更换周期（周期型）</h2>
+    <div class="grid md:grid-cols-3 gap-4">
+      <div>
+        <label class="form-label">上次更换日期 <span class="text-red-500">*</span></label>
+        <input name="last_replaced_date" type="date" value="{{ item.last_replaced_date if item else today }}" class="form-input">
+      </div>
+      <div>
+        <label class="form-label">更换周期</label>
+        <div class="flex flex-wrap gap-1 mb-1" id="quick-cycle">
+          <button type="button" data-months="3" class="chip">3 个月</button>
+          <button type="button" data-months="6" class="chip">6 个月</button>
+          <button type="button" data-months="12" class="chip">1 年</button>
+          <button type="button" data-months="0" class="chip">自定义</button>
+        </div>
+        <div class="flex items-center gap-2">
+          <input name="cycle_months" type="number" min="1" max="120" placeholder="月"
+                 value="{{ item.cycle_months if item and item.cycle_months else 6 }}" class="form-input w-24">
+          <span class="text-xs text-gray-400">月 或</span>
+          <input name="cycle_days" type="number" min="1" max="3650" placeholder="天"
+                 value="{{ item.cycle_days if item and item.cycle_days else '' }}" class="form-input w-24">
+          <span class="text-xs text-gray-400">天（二选一）</span>
+        </div>
+      </div>
+      <div>
+        <label class="form-label">下次到期日（系统自动算，可手改）</label>
+        <input name="next_due_date" type="date" value="{{ item.next_due_date if item else '' }}" class="form-input">
+        <p class="text-xs text-gray-400 mt-1">手改到期日视为新的一轮，会重新开始提醒。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 保质期型字段 -->
+  <div data-section="expiry">
+    <h2 class="section-title">③ 保质期（保质期型）</h2>
+    <div class="max-w-xs">
+      <label class="form-label">到期日 <span class="text-red-500">*</span></label>
+      <input name="expiry_date" type="date" value="{{ item.expiry_date if item else '' }}" class="form-input">
+    </div>
+  </div>
+
+  <!-- 库存型字段 -->
+  <div data-section="stock">
+    <h2 class="section-title">③ 库存（库存型）</h2>
+    <div class="grid md:grid-cols-3 gap-4">
+      <div>
+        <label class="form-label">当前数量 <span class="text-red-500">*</span></label>
+        <input name="current_stock" type="number" step="0.01" min="0"
+               value="{{ item.current_stock if item and item.current_stock is not none else '' }}" class="form-input">
+      </div>
+      <div>
+        <label class="form-label">提醒阈值 <span class="text-red-500">*</span></label>
+        <input name="low_stock_threshold" type="number" step="0.01" min="0"
+               value="{{ item.low_stock_threshold if item and item.low_stock_threshold is not none else '' }}" class="form-input">
+        <p class="text-xs text-gray-400 mt-1">数量 ≤ 阈值时提醒</p>
+      </div>
+      <div>
+        <label class="form-label">单位</label>
+        <input name="unit" maxlength="20" placeholder="瓶 / 包 / 个"
+               value="{{ item.unit if item and item.unit else '' }}" class="form-input">
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <h2 class="section-title">④ 备注</h2>
+    <input name="remark" maxlength="500" placeholder="型号、购买渠道等"
+           value="{{ item.remark if item and item.remark else '' }}" class="form-input">
+  </div>
+
+  <p id="form-error" class="text-sm text-red-500 hidden"></p>
+  <div class="flex gap-3">
+    <button type="submit" id="save-btn" class="btn-primary">保 存</button>
+    <a href="/items" class="btn-secondary">取 消</a>
+  </div>
+</form>
+
+{% if item and history %}
+<div class="bg-white rounded-xl shadow p-6 max-w-3xl mt-6">
+  <h2 class="section-title">处理历史（时间线）</h2>
+  <ul class="space-y-3">
+    {% for h in history %}
+    <li class="flex gap-3 text-sm">
+      <span class="tag tag-green shrink-0">{{ h.handled_date }}</span>
+      <div>
+        <p class="font-medium">{{ h.action_label }}{% if h.note %}<span class="text-gray-400 font-normal"> · {{ h.note }}</span>{% endif %}</p>
+        <p class="text-xs text-gray-400">{% if h.operator %}操作人 {{ h.operator }} · {% endif %}{{ h.created_at[:16] if h.created_at else '' }}</p>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+const form = document.getElementById('item-form');
+const isEdit = !!form.dataset.itemId;
+// 保存时的"原始值"：用于判断本次提交是否属于改期（改类型/改到期日/改上次更换日）
+const original = {
+  type: form.dataset.trigger,
+  next_due_date: '{{ item.next_due_date if item else "" }}',
+  last_replaced_date: '{{ item.last_replaced_date if item else "" }}',
+};
+let rescheduled = false;
+
+function currentType() {
+  return form.querySelector('input[name="trigger_type"]:checked').value;
+}
+function syncTypeSections() {
+  const type = currentType();
+  form.querySelectorAll('[data-section]').forEach(sec => {
+    sec.classList.toggle('hidden', sec.dataset.section !== type);
+  });
+  document.querySelectorAll('.type-card').forEach(card => {
+    card.classList.toggle('border-emerald-500', card.dataset.type === type);
+    card.classList.toggle('border-gray-200', card.dataset.type !== type);
+    card.classList.toggle('bg-emerald-50', card.dataset.type === type);
+  });
+  document.getElementById('save-btn').textContent = '保 存';
+}
+form.querySelectorAll('input[name="trigger_type"]').forEach(r => r.addEventListener('change', syncTypeSections));
+syncTypeSections();
+
+document.querySelectorAll('#quick-cycle .chip').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const months = parseInt(btn.dataset.months);
+    if (months === 0) {
+      form.cycle_months.value = '';
+      form.cycle_months.focus();
+    } else {
+      form.cycle_months.value = months;
+      form.cycle_days.value = '';
+    }
+  });
+});
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = document.getElementById('form-error');
+  const btn = document.getElementById('save-btn');
+  btn.disabled = true;
+  err.classList.add('hidden');
+  const type = currentType();
+  const body = {
+    name: form.name.value.trim(),
+    category: form.category.value.trim() || '其他',
+    trigger_type: type,
+    remark: form.remark.value.trim() || null,
+    unit: form.unit.value.trim() || null,
+    status: 'in_use',
+  };
+  if (type === 'cycle') {
+    body.last_replaced_date = form.last_replaced_date.value || null;
+    body.cycle_months = form.cycle_months.value ? parseInt(form.cycle_months.value) : null;
+    body.cycle_days = form.cycle_days.value ? parseInt(form.cycle_days.value) : null;
+    body.next_due_date = form.next_due_date.value || null;
+  } else if (type === 'expiry') {
+    body.expiry_date = form.expiry_date.value || null;
+  } else {
+    body.current_stock = form.current_stock.value !== '' ? parseFloat(form.current_stock.value) : null;
+    body.low_stock_threshold = form.low_stock_threshold.value !== '' ? parseFloat(form.low_stock_threshold.value) : null;
+  }
+  // 改期二次确认（PRD P0-14 验收②）：改类型/改下次到期日/改上次更换日 = 新轮次，
+  // 会让已发过的级别重新可发，必须先让用户确认，避免被误当成"重复推送 bug"。
+  if (isEdit && (type !== original.type
+      || (type === 'cycle' && (body.next_due_date || '') !== original.next_due_date)
+      || (type === 'cycle' && (body.last_replaced_date || '') !== original.last_replaced_date))) {
+    const ok = confirm(
+      '改期会按新日期重新计时，之后可能再次收到该项的提醒。\n\n确认按新日期重新计时吗？'
+    );
+    if (!ok) { btn.disabled = false; return; }
+    rescheduled = true;
+  }
+  try {
+    const url = isEdit ? '/api/consumables/' + form.dataset.itemId : '/api/consumables';
+    const data = await api(isEdit ? 'PUT' : 'POST', url, body);
+    toast(rescheduled ? '已按新日期重新计时' : (data.message || '已保存'));
+    setTimeout(() => location.href = '/items', 600);
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+  }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex justify-between items-end mb-4">
+  <div>
+    <h1 class="text-2xl font-bold">家里什么时候该换 / 该买</h1>
+    <p class="text-sm text-gray-400 mt-1">{{ summary.today }}
+      · 今日推送：<span class="text-emerald-600">成功 {{ summary.today_success }}</span>
+      <span class="text-red-500 ml-1">失败 {{ summary.today_failed }}</span>
+      {% if summary.today_pending %}<span class="text-amber-500 ml-1">待发 {{ summary.today_pending }}</span>{% endif %}
+      {% if summary.today_canceled %}<span class="text-gray-400 ml-1">已取消 {{ summary.today_canceled }}</span>{% endif %}
+    </p>
+  </div>
+  <a href="/items/new" class="btn-primary">＋ 添加物品</a>
+</div>
+
+<div class="grid lg:grid-cols-3 gap-5">
+  {% for card in summary.cards %}
+  <section class="bg-white rounded-xl shadow overflow-hidden flex flex-col">
+    <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between
+      {% if card.color == 'red' %}border-l-4 border-l-red-500{% elif card.color == 'amber' %}border-l-4 border-l-amber-400{% else %}border-l-4 border-l-orange-400{% endif %}">
+      <h2 class="font-semibold
+        {% if card.color == 'red' %}text-red-600{% elif card.color == 'amber' %}text-amber-600{% else %}text-orange-600{% endif %}">
+        {{ card.title }}{% if card.subtitle %} <span class="text-xs text-gray-400 font-normal">{{ card.subtitle }}</span>{% endif %}
+        <span class="text-xs text-gray-400 font-normal">共 {{ card.total }} 条</span>
+      </h2>
+      <a href="/pending?tab={{ card.view }}" class="text-sm text-blue-600 hover:underline">查看全部 →</a>
+    </div>
+    <ul class="divide-y divide-gray-50 flex-1">
+      {% for it in card['items'] %}
+      <li class="px-4 py-3 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <p class="font-medium truncate">{{ it.name }}</p>
+          <p class="text-xs text-gray-400">{{ it.category }} · {{ it.trigger_type_text }}</p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="tag tag-{{ it.status_color }}">{{ it.status_label }}</span>
+          <button onclick="openHandleModal({{ it.id }}, '{{ it.handle_action }}', '{{ it.handle_label }}', '{{ it.name }}')"
+                  class="btn-mini">{{ it.handle_label }}</button>
+        </div>
+      </li>
+      {% else %}
+      <li class="px-4 py-8 text-center text-gray-400 text-sm">
+        {% if card.view == 'due' %}周期型都没有该换的，省心 🎉{% elif card.view == 'soon' %}保质期型近期都还新鲜 👍{% else %}库存充足 👍{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+
+{% if summary.channel_budgets %}
+<div class="bg-white rounded-xl shadow p-4 mt-6">
+  <p class="text-xs font-semibold text-gray-500 mb-2">通道额度使用（今日）</p>
+  <div class="space-y-2">
+    {% for b in summary.channel_budgets %}
+    <div class="flex items-center gap-3 text-sm">
+      <span class="w-40 truncate text-gray-600">{{ b.channel_name }}</span>
+      <div class="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
+        {% set pct = (b.used * 100 / b.budget) | round | int if b.budget > 0 else 100 %}
+        <div class="h-full {% if pct >= 100 %}bg-red-500{% elif pct >= 80 %}bg-amber-500{% else %}bg-emerald-500{% endif %}"
+             style="width: {{ [pct, 100] | min }}%"></div>
+      </div>
+      <span class="text-xs text-gray-500 w-20 text-right">{{ b.used }} / {{ b.budget }}</span>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

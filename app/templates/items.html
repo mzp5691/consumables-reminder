@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex justify-between items-center mb-4">
+  <h1 class="text-xl font-bold">物品清单</h1>
+  <div class="flex gap-2">
+    <a href="/items/new" class="btn-primary">＋ 添加物品</a>
+    <label class="btn-secondary cursor-pointer">
+      📥 Excel 导入
+      <input type="file" id="import-file" accept=".xlsx" class="hidden">
+    </label>
+    <a href="/api/consumables/export?keyword={{ filters.keyword }}&category={{ filters.category }}&trigger_type={{ filters.trigger_type }}&view={{ filters.view }}" class="btn-secondary">📤 导出</a>
+    <a href="/api/consumables/template" class="btn-secondary">⬇ 下载模板</a>
+  </div>
+</div>
+
+<div class="flex gap-1 mb-3 text-sm">
+  {% for v, t in view_tabs.items() %}
+  <a href="/items?view={{ v }}"
+     class="px-4 py-2 rounded-t-md border-b-2 {% if filters.view == v %}border-emerald-600 text-emerald-700 font-semibold bg-emerald-50{% else %}border-transparent text-gray-500 hover:text-emerald-600{% endif %}">
+    {{ t }}
+  </a>
+  {% endfor %}
+  {#<a href="/items?view=archived"
+     class="px-4 py-2 rounded-t-md border-b-2 {% if filters.view == 'archived' %}border-gray-500 text-gray-700 font-semibold bg-gray-100{% else %}border-transparent text-gray-400 hover:text-gray-600{% endif %}">
+    历史归档
+  </a>#}
+</div>
+
+<form method="get" action="/items" class="bg-white rounded-lg shadow p-3 mb-4 flex flex-wrap gap-3 items-end text-sm">
+  <input type="hidden" name="view" value="{{ filters.view }}">
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">关键词</label>
+    <input name="keyword" value="{{ filters.keyword }}" placeholder="名称/分类/备注"
+           class="border border-gray-300 rounded px-2 py-1.5 w-44">
+  </div>
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">分类</label>
+    <select name="category" class="border border-gray-300 rounded px-2 py-1.5 w-32">
+      <option value="">全部</option>
+      {% for c in categories %}
+      <option value="{{ c }}" {% if filters.category == c %}selected{% endif %}>{{ c }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="block text-xs text-gray-500 mb-1">提醒类型</label>
+    <select name="trigger_type" class="border border-gray-300 rounded px-2 py-1.5 w-32">
+      <option value="">全部</option>
+      {% for v, t in trigger_short.items() %}
+      <option value="{{ v }}" {% if filters.trigger_type == v %}selected{% endif %}>{{ t }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="btn-primary">查询</button>
+  <a href="/items" class="text-gray-400 hover:text-gray-600 px-2 py-1.5">重置</a>
+</form>
+
+<div class="bg-white rounded-lg shadow overflow-x-auto">
+  <table class="data-table">
+    <thead>
+      <tr><th>名称</th><th>分类</th><th>提醒类型</th><th>状态标签</th><th>详情</th><th>备注</th><th>操作</th></tr>
+    </thead>
+    <tbody>
+      {% for it in items %}
+      <tr>
+        <td class="font-medium">{{ it.name }}</td>
+        <td>{{ it.category }}</td>
+        <td>{{ it.trigger_type_text }}</td>
+        <td><span class="tag tag-{{ it.status_color }}">{{ it.status_label }}</span></td>
+        <td class="text-xs text-gray-500">
+          {% if it.trigger_type == 'cycle' %}
+            上次 {{ it.last_replaced_date or '-' }} · 下次 {{ it.next_due_date or '-' }}
+            {% if it.cycle_months %}<span class="text-gray-400">（每 {{ it.cycle_months }} 个月）</span>
+            {% elif it.cycle_days %}<span class="text-gray-400">（每 {{ it.cycle_days }} 天）</span>{% endif %}
+          {% elif it.trigger_type == 'expiry' %}
+            到期 {{ it.expiry_date or '-' }}
+          {% else %}
+            现有 {{ it.current_stock_text }}{{ it.unit }} · 阈值 {{ it.low_stock_threshold_text }}{{ it.unit }}
+          {% endif %}
+        </td>
+        <td class="text-xs text-gray-500 max-w-[200px] truncate" title="{{ it.remark or '' }}">{{ it.remark or '-' }}</td>
+        <td class="whitespace-nowrap">
+          {% if it.status == 'in_use' %}
+          <button onclick="openHandleModal({{ it.id }}, '{{ it.handle_action }}', '{{ it.handle_label }}', '{{ it.name }}')"
+                  class="btn-mini">{{ it.handle_label }}</button>
+          {% endif %}
+          <a href="/items/{{ it.id }}/edit" class="text-blue-600 hover:underline ml-2">编辑</a>
+          {% if it.status == 'in_use' %}
+          <button onclick="setItemStatus({{ it.id }}, 'disabled')" class="text-amber-600 hover:underline ml-2">停用</button>
+          {% elif it.status == 'disabled' %}
+          <button onclick="setItemStatus({{ it.id }}, 'in_use')" class="text-emerald-600 hover:underline ml-2">启用</button>
+          {% endif %}
+          <button onclick="delItem({{ it.id }})" class="text-red-500 hover:underline ml-2">删除</button>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="text-center text-gray-400 py-6">
+        {% if filters.view == 'archived' %}没有历史归档的物品{% else %}还没有物品，点右上角"添加物品"或"Excel 导入"{% endif %}
+      </td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if total_pages > 1 %}
+<div class="flex justify-center gap-2 mt-4 text-sm">
+  {% for p in range(1, total_pages + 1) %}
+    <a href="/items?keyword={{ filters.keyword }}&category={{ filters.category }}&trigger_type={{ filters.trigger_type }}&view={{ filters.view }}&page={{ p }}"
+       class="px-3 py-1 rounded {% if p == page %}bg-emerald-600 text-white{% else %}bg-white border hover:bg-emerald-50{% endif %}">{{ p }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div id="import-result-modal" class="modal-backdrop hidden">
+  <div class="modal-box max-w-lg">
+    <h3 class="font-bold mb-3">导入结果</h3>
+    <div id="import-result-body" class="text-sm max-h-80 overflow-auto"></div>
+    <div class="text-right mt-4"><button onclick="closeModal('import-result-modal')" class="btn-primary">关闭</button></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function setItemStatus(id, status) {
+  await api('POST', '/api/consumables/' + id + '/status', {status: status});
+  toast('状态已更新');
+  location.reload();
+}
+async function delItem(id) {
+  if (!confirm('确认删除该物品（软删除）？')) return;
+  await api('DELETE', '/api/consumables/' + id);
+  toast('已删除');
+  location.reload();
+}
+document.getElementById('import-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  const resp = await fetch('/api/consumables/import', {method: 'POST', body: fd});
+  const data = await resp.json();
+  if (data.code !== 0) { toast(data.message || '导入失败', false); return; }
+  const r = data.data;
+  let html = `<p class="mb-2 ${r.success > 0 ? 'text-emerald-600' : 'text-red-500'}">成功写入：<b>${r.success}</b> 条；失败：<b>${r.failures.length}</b> 条</p>`;
+  if (r.failures.length) {
+    html += '<table class="w-full text-xs border"><thead><tr><th class="border px-2 py-1">行号</th><th class="border px-2 py-1">原因</th></tr></thead><tbody>';
+    for (const f of r.failures) html += `<tr><td class="border px-2 py-1 text-center">${f.row}</td><td class="border px-2 py-1 text-red-600">${f.reason}</td></tr>`;
+    html += '</tbody></table>';
+    html += '<p class="mt-2 text-xs text-gray-500">任一行失败已整批回滚，存量数据未受影响。</p>';
+  }
+  document.getElementById('import-result-body').innerHTML = html;
+  openModal('import-result-modal');
+});
+</script>
+{% endblock %}

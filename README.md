@@ -221,6 +221,80 @@ sudo -u consumables .venv/bin/python scripts/backup_sqlite.py
 机器时间保持同步（NTP）；业务日期仍以 `.env` 的 `APP_TIMEZONE`（默认 `Asia/Shanghai`）为准，
 不受服务器系统时区影响。
 
+## 部署到 Docker
+
+仓库已提供 `Dockerfile`、`.dockerignore`、`docker-entrypoint.sh` 和 `docker-compose.yml`。
+以下假设服务器已安装 Docker 与 Docker Compose v2，并在 `docker-compose.yml` 所在目录执行。
+
+> 项目包含 APScheduler 后台线程且默认用 SQLite，按**单容器单副本**运行，不要扩多个副本。
+
+### 1. 准备目录与环境变量
+
+```bash
+mkdir -p data logs
+```
+
+在 `docker-compose.yml` 同目录创建 `.env`，仅用于 Compose 变量替换（被 `.dockerignore` 排除，不会进入镜像）：
+
+```bash
+cat > .env <<'EOF'
+APP_SECRET_KEY=改成你自己的32字节密钥
+CONFIG_ENCRYPT_KEY=改成你自己的Fernet密钥
+PUSHPLUS_TOKEN=
+WXPUSHER_APP_TOKEN=
+EOF
+```
+
+容器内的配置通过 `docker-compose.yml` 的 `environment` 注入；`data/`（数据库）和 `logs/`（日志）
+通过 bind mount 持久化到宿主机。
+
+### 2. 构建并启动
+
+```bash
+docker compose build
+docker compose up -d
+```
+
+容器入口脚本会自动执行 `alembic upgrade head`，启动后应用自身还会通过 `init_db()` 建缺失的表。
+首次启动后手动创建管理员（当前代码不会自动创建）：
+
+```bash
+docker compose exec app python scripts/create_admin.py --username admin --password admin123 --role admin
+curl http://127.0.0.1:8000/healthz
+```
+
+看到 `{"code":0,...,"message":"ok"}` 即正常。浏览器打开 `http://服务器IP:8000`，登录后立即改密。
+
+### 3. 日常运维
+
+```bash
+docker compose logs -f app
+docker compose restart app
+docker compose exec app python -m alembic upgrade head
+docker compose exec app python scripts/backup_sqlite.py
+docker compose down          # 停止并删除容器，但保留 ./data 与 ./logs
+```
+
+**不要**执行 `docker compose down -v`，避免误删数据卷；升级或重启时保留 `./data`、`./logs` 和 `.env`。
+备份文件写在容器内 `/app/data/backup/`，对应宿主机 `./data/backup/`，保留 30 天。
+
+### 4. 升级程序且不丢数据
+
+```bash
+docker compose exec app python scripts/backup_sqlite.py
+
+git pull
+docker compose build
+docker compose up -d
+
+docker compose exec app python -m alembic upgrade head
+curl http://127.0.0.1:8000/healthz
+```
+
+如果新增功能改了表结构，务必在开发时新增 Alembic revision 并提交到 Git；只靠启动时的
+`Base.metadata.create_all()` 不会给已有表加字段。公网访问建议前置 Nginx + HTTPS，
+不要把 8000 端口直接对公网开放。
+
 ## 备份
 
 ```bash

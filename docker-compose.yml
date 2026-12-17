@@ -1,0 +1,22 @@
+services:
+  app:
+    build: .
+    container_name: consumables-reminder
+    restart: unless-stopped
+    working_dir: /app
+    environment:
+      APP_ENV: prod
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      APP_TIMEZONE: Asia/Shanghai
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-change-me-32bytes-please-override-in-prod}
+      CONFIG_ENCRYPT_KEY: ${CONFIG_ENCRYPT_KEY:-change-me-fernet-key-please-override}
+      DATABASE_URL: sqlite:///data/app.db
+      LOG_DIR: logs
+      PUSHPLUS_TOKEN: ${PUSHPLUS_TOKEN:-}
+      WXPUSHER_APP_TOKEN: ${WXPUSHER_APP_TOKEN:-}
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    ports:
+      - "8000:8000"

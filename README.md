@@ -111,6 +111,116 @@ nssm_install.bat
 开机自启 + 崩溃自动重启 + 日志落 `logs\nssm_*.log`。备选：任务计划程序开机启动
 `.venv\Scripts\pythonw app\main.py`。
 
+## 部署到 Linux 服务器（systemd）
+
+以下以 Ubuntu/Debian、Python 3.11、部署目录 `/opt/consumables-reminder` 为例。
+
+### 1. 准备用户与目录
+
+```bash
+sudo apt update
+sudo apt install -y python3.11 python3.11-venv python3-pip git curl nano
+
+sudo useradd -r -m -d /opt/consumables-reminder -s /usr/sbin/nologin consumables
+sudo git clone <仓库地址> /opt/consumables-reminder
+cd /opt/consumables-reminder
+sudo mkdir -p data logs
+sudo chown -R consumables:consumables /opt/consumables-reminder
+```
+
+> 生产环境建议用专用用户运行；`data/`（SQLite 库）和 `logs/`（应用日志）必须可写。
+
+### 2. 安装依赖并初始化
+
+```bash
+sudo -u consumables python3.11 -m venv .venv
+sudo -u consumables .venv/bin/pip install -r requirements.txt
+
+sudo -u consumables cp .env.example .env
+sudo -u consumables nano .env
+# 必改：APP_SECRET_KEY / CONFIG_ENCRYPT_KEY；按需改 APP_PORT、DATABASE_URL、通道 token
+
+sudo -u consumables .venv/bin/python -m alembic upgrade head
+sudo -u consumables .venv/bin/python scripts/create_admin.py --username admin --password admin123 --role admin
+```
+
+`.env` 由 `app/config.py` 从项目根目录读取，无需在 systemd 里另配环境变量。默认库为
+`sqlite:///data/app.db`（相对项目根解析）；若改 MySQL，先建库并改 `DATABASE_URL`。
+
+### 3. 前台验证
+
+```bash
+cd /opt/consumables-reminder
+sudo -u consumables .venv/bin/python app/main.py
+curl http://127.0.0.1:8000/healthz
+```
+
+看到 `{"code":0,...,"message":"ok"}` 即可停止（`Ctrl+C`）。
+
+### 4. 注册 systemd 服务
+
+创建 `/etc/systemd/system/consumables-reminder.service`：
+
+```ini
+[Unit]
+Description=Consumables Reminder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=consumables
+Group=consumables
+WorkingDirectory=/opt/consumables-reminder
+ExecStart=/opt/consumables-reminder/.venv/bin/python app/main.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+```
+
+启用并查看状态：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now consumables-reminder
+sudo systemctl status consumables-reminder
+curl http://127.0.0.1:8000/healthz
+```
+
+应用自身按天滚动写 `logs/app.log`；stdout 日志可用
+`journalctl -u consumables-reminder -f` 查看。开机自启 + 崩溃自动重启已由 `Restart=always` 提供。
+
+### 5. 防火墙与访问
+
+```bash
+sudo ufw allow 8000/tcp     # 仅局域网使用时按实际网卡/来源限制
+```
+
+浏览器打开 `http://服务器IP:8000` → 登录（admin / admin123，**上线后立即改密**）。
+公网暴露建议前置 Nginx + HTTPS，不要把 8000 直接对外开放。
+
+### 6. 升级与备份
+
+```bash
+sudo systemctl stop consumables-reminder
+cd /opt/consumables-reminder
+
+sudo -u consumables cp data/app.db data/app.db.bak_$(date +%F)
+sudo -u consumables git pull
+sudo -u consumables .venv/bin/pip install -r requirements.txt
+sudo -u consumables .venv/bin/python -m alembic upgrade head
+
+sudo systemctl start consumables-reminder
+sudo -u consumables .venv/bin/python scripts/backup_sqlite.py
+```
+
+机器时间保持同步（NTP）；业务日期仍以 `.env` 的 `APP_TIMEZONE`（默认 `Asia/Shanghai`）为准，
+不受服务器系统时区影响。
+
 ## 备份
 
 ```bash
